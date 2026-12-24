@@ -272,7 +272,7 @@ func TestStartDaemonReportsStartupProgress(t *testing.T) {
 		},
 		{
 			name: "startup failure", readyAfter: 3 * time.Minute,
-			startupLog:  "Opening database\nError: invalid daemon configuration\n",
+			startupLog:  "Error: earlier failure\nError: invalid daemon configuration\nhint: run --help\n",
 			wantMessage: "Error: invalid daemon configuration", wantTimeout: true,
 		},
 		{name: "timeout without new logs", readyAfter: 3 * time.Minute, wantTimeout: true},

@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -765,7 +766,15 @@ func daemonStartupLogSummary(path string, offset int64) string {
 		return summary
 	}
 	if last := strings.TrimSpace(string(data)); last != "" {
-		summary += "\nLatest startup message: " + last[strings.LastIndexByte(last, '\n')+1:]
+		lines := strings.Split(last, "\n")
+		message := lines[len(lines)-1]
+		for _, line := range slices.Backward(lines) {
+			if strings.HasPrefix(line, "Error:") {
+				message = line
+				break
+			}
+		}
+		summary += "\nLatest startup message: " + message
 	}
 	return summary
 }
