@@ -65,6 +65,41 @@ func TestGetDaemonEndpointIgnoresCachedDefaultFromEmptyServerFlagInTests(t *test
 	assert.Equal(t, "127.0.0.1:1", got.Address)
 }
 
+func TestEnsureDaemonSilentRuntime(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		managed   bool
+		lookupErr error
+		want      string
+	}{
+		{name: "hook with silent daemon", want: "run roborev daemon start"},
+		{name: "hook with silent service", managed: true, want: serviceRestartCommand + " gui/501/com.example.roborev"},
+		{name: "hook with unknown ownership", lookupErr: context.DeadlineExceeded, want: "could not determine service ownership"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateDaemonSelection(t)
+			stubServiceRecovery(t)
+			var service *daemonService
+			if tc.managed {
+				service = ownedDaemonService(t)
+			}
+			findDaemonService = func(context.Context, int) (*daemonService, error) { return service, tc.lookupErr }
+			getAnyRunningDaemon = func() (*daemon.RuntimeInfo, error) { return nil, os.ErrNotExist }
+			cleanupZombieDaemons = func(daemon.DaemonEndpoint) int { return 0 }
+			require.NoError(t, daemon.WriteRuntime(daemon.DaemonEndpoint{Network: "tcp", Address: "127.0.0.1:1"}, nil, version.Version, nil))
+			starts := 0
+			startDaemonForEnsure = func() error { starts++; return nil }
+			err := ensureDaemonForHook()
+			require.ErrorContains(t, err, "running but not answering")
+			require.ErrorContains(t, err, tc.want)
+			if tc.managed || tc.lookupErr != nil {
+				assert.NotContains(t, err.Error(), "stop that process")
+			}
+			assert.Zero(t, starts)
+		})
+	}
+}
+
 func TestEnsureDaemonHandlesVersionProbe(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -80,6 +115,7 @@ func TestEnsureDaemonHandlesVersionProbe(t *testing.T) {
 		{name: "busy hook", hook: true, running: 1},
 		{name: "idle hook", hook: true, wantStarts: 1},
 		{name: "hook, status unreadable", hook: true, statusTimeout: true},
+		{name: "hook probe timeout", hook: true, probeErr: errors.New("probe timed out")},
 		{name: "probe access denied", probeErr: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.EPERM}, accessDenied: true},
 		{name: "live unresponsive managed daemon", probeErr: errors.New("probe timed out"), managed: true},
 	} {
@@ -133,7 +169,10 @@ func TestEnsureDaemonHandlesVersionProbe(t *testing.T) {
 			} else {
 				err = ensureDaemon()
 			}
-			if tc.managed {
+			if tc.hook && tc.probeErr != nil {
+				require.ErrorContains(t, err, "running but not answering")
+				assert.Zero(t, starts)
+			} else if tc.managed {
 				var managed *managedRecoveryError
 				require.ErrorAs(t, err, &managed)
 				var exit *exitError

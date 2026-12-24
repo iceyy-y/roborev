@@ -381,6 +381,21 @@ func clientConfigHint() string {
 	return "fix " + config.GlobalConfigPath() + ", or the auth key, TLS file, or environment variable named in the error, and try again"
 }
 
+func silentDaemonError(pid int) error {
+	silent := fmt.Errorf("daemon (pid %d) is running but not answering", pid)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	owner, err := lookupOwningService(ctx, pid)
+	if err != nil {
+		return fmt.Errorf("%w; could not determine service ownership: %s", silent, err.Error())
+	}
+	if owner != nil {
+		return &managedRecoveryError{owner.unit, fmt.Errorf("%w; run %s %s", silent, serviceRestartCommand, owner.unit)}
+	}
+	_, advice := daemonStartAdvice()
+	return fmt.Errorf("%w; stop that process, then %s", silent, advice)
+}
+
 func ensureDaemonWith(keepBusy bool) (err error) {
 	defer func() {
 		if err == nil {
@@ -433,6 +448,9 @@ func ensureDaemonWith(keepBusy bool) (err error) {
 				if daemon.IsDaemonAccessError(err) {
 					return fmt.Errorf("probe daemon: %w", err)
 				}
+				if keepBusy {
+					return silentDaemonError(info.PID)
+				}
 				if verbose {
 					fmt.Fprintf(lifecycleOut, "Daemon probe failed; checking service ownership...\n")
 				}
@@ -478,6 +496,10 @@ func ensureDaemonWith(keepBusy bool) (err error) {
 	runtimes, err := liveDaemonRuntimes()
 	if err != nil {
 		return err
+	}
+	if keepBusy && len(runtimes) > 0 {
+		// A replacement cannot take over while the silent daemon holds its locks.
+		return silentDaemonError(runtimes[0].PID)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), daemonStartTimeout)
 	defer cancel()
