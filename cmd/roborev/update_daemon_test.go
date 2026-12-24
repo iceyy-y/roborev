@@ -227,7 +227,7 @@ func TestWaitForLegacyDaemonExitRespectsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	err := waitForLegacyDaemonExit(ctx, 42)
+	err := waitForLegacyDaemonExit(ctx, &daemon.RuntimeInfo{PID: 42})
 
 	require.ErrorIs(t, err, context.Canceled)
 }

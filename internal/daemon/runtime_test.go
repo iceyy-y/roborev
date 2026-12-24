@@ -923,9 +923,10 @@ func TestRenamedDaemonRetainsRuntimeAndReceivesShutdown(t *testing.T) {
 	require.NoError(t, WriteRuntime(DaemonEndpoint{Network: "tcp", Address: addr}, nil, "test", nil))
 	info, err := ReadRuntimeForPID(os.Getpid())
 	require.NoError(t, err)
-	if kitdaemon.CompareRuntimeProcessIdentity(info.processRecord()) != kitdaemon.ProcessIdentityMatch {
+	if _, ok := kitdaemon.ReadProcessIdentity(os.Getpid()); !ok {
 		t.Skip("process identity unavailable")
 	}
+	require.Equal(t, kitdaemon.ProcessIdentityMatch, kitdaemon.CompareRuntimeProcessIdentity(info.processRecord()))
 	mockIdentifyProcess(t, func(int) processIdentity { return processNotRoborev })
 
 	// Nothing answers ping yet. Cleanup must preserve the live daemon.

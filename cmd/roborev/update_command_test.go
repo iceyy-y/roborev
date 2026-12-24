@@ -18,7 +18,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	kitdaemon "go.kenn.io/kit/daemon"
 	"go.kenn.io/roborev/internal/daemon"
+	"go.kenn.io/roborev/internal/testenv"
 	"go.kenn.io/roborev/internal/update"
 	"go.kenn.io/roborev/internal/version"
 )
@@ -66,7 +68,7 @@ func stubUpdateCommand(t *testing.T) *update.UpdateInfo {
 	repairHooksForUpdateCommand = func(context.Context, string, repairHookRunner) error { return nil }
 	updateSkillsForUpdateCommand = func(context.Context, string) error { return nil }
 	installedSkillsForUpdateCommand = func() bool { return true }
-	waitLegacyDaemonExitForCommand = func(context.Context, int) error { return nil }
+	waitLegacyDaemonExitForCommand = func(context.Context, *daemon.RuntimeInfo) error { return nil }
 	listAllRuntimes = func() ([]*daemon.RuntimeInfo, error) { return nil, nil }
 	return info
 }
@@ -330,6 +332,32 @@ func TestUpdateCommandCancelDuringHookRepairSuppressesSuccess(t *testing.T) {
 	assert.NotContains(t, out.String(), "Updated roborev to")
 }
 
+func TestDiscoverDaemonForUpdateKeepsRenamedDaemon(t *testing.T) {
+	if _, ok := kitdaemon.ReadProcessIdentity(os.Getpid()); !ok {
+		t.Skip("process identity unavailable")
+	}
+	testenv.SetDataDir(t)
+	require.NoError(t, daemon.WriteRuntime(daemon.DaemonEndpoint{Network: "tcp", Address: "127.0.0.1:7373"}, nil, "test", nil))
+	previous, err := daemon.ReadRuntimeForPID(os.Getpid())
+	require.NoError(t, err)
+	stubRestartVars(t)
+	getAnyRunningDaemon = func() (*daemon.RuntimeInfo, error) {
+		return nil, errors.New("probe failed")
+	}
+	listAllRuntimes = func() ([]*daemon.RuntimeInfo, error) {
+		return []*daemon.RuntimeInfo{previous}, nil
+	}
+	isPIDAliveForUpdate = func(int) bool { return false }
+
+	_, err = discoverDaemonForUpdate()
+	require.ErrorContains(t, err, "not responsive")
+	require.True(t, runtimeHasPID(previous.PID))
+	require.FileExists(t, previous.SourcePath)
+
+	listAllRuntimes = func() ([]*daemon.RuntimeInfo, error) { return nil, nil }
+	assert.False(t, previousPIDExited(previous))
+}
+
 func TestDiscoverDaemonForUpdateRemovesDeadRuntime(t *testing.T) {
 	stubUpdateCommand(t)
 	oldAlive := isPIDAliveForUpdate
@@ -455,9 +483,9 @@ func TestUpdateCommandLegacyWaitStillVerifiesReplacement(t *testing.T) {
 	}))
 	runtimeInfo := &daemon.RuntimeInfo{PID: 42, Network: endpoint.Network, Address: endpoint.Address}
 	getAnyRunningDaemon = func() (*daemon.RuntimeInfo, error) { return runtimeInfo, nil }
-	waitLegacyDaemonExitForCommand = func(_ context.Context, pid int) error {
+	waitLegacyDaemonExitForCommand = func(_ context.Context, previous *daemon.RuntimeInfo) error {
 		waitCalls.Add(1)
-		assert.Equal(t, runtimeInfo.PID, pid)
+		assert.Same(t, runtimeInfo, previous)
 		return nil
 	}
 	restartUpdatedDaemonForCommand = func(

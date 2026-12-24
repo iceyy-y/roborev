@@ -619,7 +619,7 @@ func TestWaitForDaemonExitProbeErrorWithStaleRuntimeExits(t *testing.T) {
 		return false
 	}
 
-	newPID, err := waitForDaemonExitContext(t.Context(), 100)
+	newPID, err := waitForDaemonExitContext(t.Context(), &daemon.RuntimeInfo{PID: 100})
 	require.NoError(t, err)
 	assert.Equal(t, 0, newPID)
 }
@@ -640,7 +640,7 @@ func TestWaitForDaemonExitRuntimeGoneButPIDAliveTimesOut(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Millisecond)
 		defer cancel()
-		newPID, err := waitForDaemonExitContext(ctx, 100)
+		newPID, err := waitForDaemonExitContext(ctx, &daemon.RuntimeInfo{PID: 100})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, 0, newPID)
 	})
@@ -661,7 +661,7 @@ func TestWaitForDaemonExitRuntimeGonePIDReusedAsNonDaemonExits(t *testing.T) {
 		return false
 	}
 
-	newPID, err := waitForDaemonExitContext(t.Context(), 100)
+	newPID, err := waitForDaemonExitContext(t.Context(), &daemon.RuntimeInfo{PID: 100})
 	require.NoError(t, err)
 	assert.Equal(t, 0, newPID)
 }
@@ -681,7 +681,7 @@ func TestWaitForDaemonExitDetectsUnresponsiveManagerHandoffFromRuntimePID(t *tes
 		return pid == 200
 	}
 
-	newPID, err := waitForDaemonExitContext(t.Context(), 100)
+	newPID, err := waitForDaemonExitContext(t.Context(), &daemon.RuntimeInfo{PID: 100})
 	require.NoError(t, err, "expected exit when previous pid is gone")
 	assert.Equal(t, 200, newPID)
 }

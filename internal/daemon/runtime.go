@@ -592,17 +592,28 @@ func (r *RuntimeInfo) hasStaleProcess() bool {
 	return r.PID > 0 && (!kitdaemon.RuntimeProcessAlive(rec) || kitdaemon.CompareRuntimeProcessIdentity(rec) == kitdaemon.ProcessIdentityMismatch)
 }
 
-// Trust the process that wrote the record even if the executable was
-// renamed. Fall back to the command line only without a usable identity.
-func (r *RuntimeInfo) identifyDaemon() processIdentity {
+// MatchesProcessIdentity reports whether the current process wrote this
+// record and whether the recorded identity is sufficient to decide.
+func (r *RuntimeInfo) MatchesProcessIdentity() (matches, known bool) {
 	switch kitdaemon.CompareRuntimeProcessIdentity(r.processRecord()) {
 	case kitdaemon.ProcessIdentityMatch:
-		return processIsRoborev
+		return true, true
 	case kitdaemon.ProcessIdentityMismatch:
-		return processNotRoborev
+		return false, true
 	default:
+		return false, false
+	}
+}
+
+func (r *RuntimeInfo) identifyDaemon() processIdentity {
+	matches, known := r.MatchesProcessIdentity()
+	if !known {
 		return identifyProcess(r.PID)
 	}
+	if matches {
+		return processIsRoborev
+	}
+	return processNotRoborev
 }
 
 func probeRuntimeAlive(info *RuntimeInfo) (bool, error) {
