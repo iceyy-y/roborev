@@ -5093,53 +5093,80 @@ func TestCIPollerDisabledBeforeFirstPollDoesNotPoll(t *testing.T) {
 }
 
 func TestCIPollerReloadEnabled(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := newCIPollerHarness(t, "https://github.com/acme/api.git")
-		h.Cfg.CI.Enabled = false
-		path := filepath.Join(t.TempDir(), "config.toml")
-		server := newServerWithLogs(h.DB, h.Cfg, path, newTestErrorLog(), newTestActivityLog())
-		t.Cleanup(func() { require.NoError(t, server.Close()) })
-		p := h.Poller
-		p.broadcaster = server.Broadcaster()
-		comments := h.CaptureComments()
-		p.cfgGetter = server.ConfigWatcher()
-		p.repoResolver.canonicalRepoFn = nil
-		var polls int
-		p.listOpenPRsFn = func(context.Context, string) ([]ghPR, error) {
-			polls++
-			return nil, nil
-		}
-		server.SetCIPoller(p)
-		reload := func(enabled bool) {
-			writeTestFile(t, path, fmt.Sprintf(`[ci]
+	for _, slow := range []bool{false, true} {
+		t.Run(fmt.Sprintf("slowFirstPoll=%t", slow), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newCIPollerHarness(t, "https://github.com/acme/api.git")
+				h.Cfg.CI.Enabled = false
+				path := filepath.Join(t.TempDir(), "config.toml")
+				server := newServerWithLogs(h.DB, h.Cfg, path, newTestErrorLog(), newTestActivityLog())
+				t.Cleanup(func() { require.NoError(t, server.Close()) })
+				p := h.Poller
+				p.broadcaster = server.Broadcaster()
+				comments := h.CaptureComments()
+				p.cfgGetter = server.ConfigWatcher()
+				p.repoResolver.canonicalRepoFn = nil
+				polls := 0
+				p.listOpenPRsFn = func(context.Context, string) ([]ghPR, error) {
+					polls++
+					if slow && polls <= 2 {
+						time.Sleep(time.Minute)
+					}
+					return nil, nil
+				}
+				server.SetCIPoller(p)
+				reload := func(enabled bool, interval string, workers int) {
+					writeTestFile(t, path, fmt.Sprintf(`max_workers = %d
+[ci]
 enabled = %t
 repos = ["acme/api"]
-poll_interval = "30s"
-`, enabled))
-			require.NoError(t, server.configWatcher.reloadConfig())
-			synctest.Wait()
-		}
-
-		reload(true)
-		require.Equal(t, 1, polls)
-		panel, synth, _ := h.seedCIPanelRun(t, "acme/api", 20, "headrec111", "base..headrec111",
-			[]jobSpec{{Agent: "test", ReviewType: "review", Status: "done", Output: "Finding R"}})
-		reload(false)
-		health := decodeHealthStatus(t, executeHealthCheck(t.Context(), server, http.MethodGet))
-		for _, component := range health.Components {
-			assert.NotEqual(t, "ci", component.Name)
-		}
-		h.completeSynthesisWithReview(t, synth.ID, "## Combined\nVerified finding R.")
-		server.Broadcaster().Broadcast(ciEvent(synth.ID, "review.completed"))
-		synctest.Wait()
-		assert.Len(t, *comments, 1)
-		assert.True(t, h.panelPostedAt(t, panel.ID))
-		time.Sleep(65 * time.Second)
-		synctest.Wait()
-		assert.Equal(t, 1, polls)
-		reload(true)
-		time.Sleep(30 * time.Second)
-		synctest.Wait()
-		assert.Equal(t, 2, polls)
-	})
+poll_interval = "%s"
+`, workers, enabled, interval))
+					require.NoError(t, server.configWatcher.reloadConfig())
+					synctest.Wait()
+				}
+				reload(true, "1h", 4)
+				require.Equal(t, 1, polls)
+				reload(true, "30s", 4)
+				if slow {
+					time.Sleep(time.Minute)
+					synctest.Wait()
+				}
+				time.Sleep(15 * time.Second)
+				reload(true, "30s", 5)
+				time.Sleep(15*time.Second - time.Nanosecond)
+				synctest.Wait()
+				assert.Equal(t, 1, polls)
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+				assert.Equal(t, 2, polls)
+				if slow {
+					reload(true, "1h", 5)
+					time.Sleep(time.Minute)
+					synctest.Wait()
+					assert.Equal(t, 2, polls)
+					return
+				}
+				panel, synth, _ := h.seedCIPanelRun(t, "acme/api", 20, "headrec111", "base..headrec111",
+					[]jobSpec{{Agent: "test", ReviewType: "review", Status: "done", Output: "Finding R"}})
+				reload(false, "30s", 5)
+				health := decodeHealthStatus(t, executeHealthCheck(t.Context(), server, http.MethodGet))
+				for _, component := range health.Components {
+					assert.NotEqual(t, "ci", component.Name)
+				}
+				h.completeSynthesisWithReview(t, synth.ID, "## Combined\nVerified finding R.")
+				server.Broadcaster().Broadcast(ciEvent(synth.ID, "review.completed"))
+				synctest.Wait()
+				assert.Len(t, *comments, 1)
+				assert.True(t, h.panelPostedAt(t, panel.ID))
+				time.Sleep(65 * time.Second)
+				synctest.Wait()
+				assert.Equal(t, 2, polls)
+				reload(true, "30s", 5)
+				time.Sleep(30 * time.Second)
+				synctest.Wait()
+				assert.Equal(t, 3, polls)
+			})
+		})
+	}
 }

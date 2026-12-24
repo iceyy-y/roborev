@@ -163,6 +163,7 @@ type CIPoller struct {
 	eventDoneCh        chan struct{}
 	cancelFunc         context.CancelFunc // cancels the context for external commands
 	mu                 sync.Mutex
+	reload             chan struct{}
 	running            bool
 	stopping           bool
 	pollStopping       bool
@@ -216,6 +217,7 @@ type ciRepoConfigSource = config.RepoConfigSource
 func NewCIPoller(db *storage.DB, cfgGetter ConfigGetter, broadcaster Broadcaster) *CIPoller {
 	cfg := cfgGetter.Config()
 	p := &CIPoller{
+		reload:             make(chan struct{}, 1),
 		db:                 db,
 		cfgGetter:          cfgGetter,
 		broadcaster:        broadcaster,
@@ -311,11 +313,6 @@ func (p *CIPoller) Start() error {
 		return err
 	}
 
-	interval, err := time.ParseDuration(cfg.CI.PollInterval)
-	if err != nil || interval < 30*time.Second {
-		interval = 5 * time.Minute
-	}
-
 	ctx, cancel := context.WithCancel(context.Background())
 
 	p.stopCh = make(chan struct{})
@@ -352,7 +349,7 @@ func (p *CIPoller) Start() error {
 		close(p.eventDoneCh)
 	}
 
-	go p.run(ctx, stopCh, doneCh, interval)
+	go p.run(ctx, stopCh, doneCh)
 
 	return nil
 }
@@ -478,7 +475,15 @@ func (p *CIPoller) recordCIResult(repo string, prNumber int, headSHA string, err
 	}
 }
 
-func (p *CIPoller) run(ctx context.Context, stopCh, doneCh chan struct{}, interval time.Duration) {
+func (p *CIPoller) pollInterval() time.Duration {
+	interval, err := time.ParseDuration(p.cfgGetter.Config().CI.PollInterval)
+	if err != nil || interval < 30*time.Second {
+		return 5 * time.Minute
+	}
+	return interval
+}
+
+func (p *CIPoller) run(ctx context.Context, stopCh, doneCh chan struct{}) {
 	defer close(doneCh)
 
 	// Poll immediately on start
@@ -487,14 +492,20 @@ func (p *CIPoller) run(ctx context.Context, stopCh, doneCh chan struct{}, interv
 	p.initialPollPending = false
 	p.mu.Unlock()
 
+	interval := p.pollInterval()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
+		if next := p.pollInterval(); next != interval {
+			interval = next
+			ticker.Reset(interval)
+		}
 		select {
 		case <-stopCh:
 			log.Println("CI poller stopped")
 			return
+		case <-p.reload:
 		case <-ticker.C:
 			p.pollIfEnabled(ctx)
 		}

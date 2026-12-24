@@ -1154,6 +1154,11 @@ func (s *Server) SetCIPoller(cp *CIPoller) {
 		running := cp.running
 		cp.mu.Unlock()
 		if running {
+			// One pending signal covers all changes until the poller reads the latest config.
+			select {
+			case cp.reload <- struct{}{}:
+			default:
+			}
 			return
 		}
 		if err := cp.Start(); err != nil {
