@@ -160,24 +160,14 @@ func postCommitCmd() *cobra.Command {
 				hookLog(root, "skip", "batch flush disabled")
 				return nil
 			}
-			upgradeDeferred := false
-			if batch.Enabled && !batch.Ready && (!flush || batch.Pending == 0) {
+			pending := batch.Enabled && !batch.Ready && (!flush || batch.Pending == 0)
+			if pending {
 				hookLog(root, "skip", fmt.Sprintf(
 					"batch pending branch=%s commits=%d threshold=%d",
 					batch.Branch, batch.Pending, batchSize,
 				))
 				if quietPeriod == 0 || batch.Pending == 0 {
 					return nil
-				}
-				if err := schedulePostCommitBatch(ctx, root, batch); err == nil {
-					return nil
-				} else {
-					upgradeDeferred = errors.Is(err, errUpgradeDeferred)
-					// If the timer cannot be registered, enqueue the accumulated range
-					// now. The checkpoint still advances only after a successful enqueue.
-					if !upgradeDeferred {
-						hookLog(root, "fail", fmt.Sprintf("schedule quiet flush: %v", err))
-					}
 				}
 			}
 
@@ -246,10 +236,17 @@ func postCommitCmd() *cobra.Command {
 				return nil
 			}
 
-			if !upgradeDeferred {
-				if err := ensureDaemonForHook(); err != nil {
+			if err := ensureDaemonWith(true); err != nil {
+				if !errors.Is(err, errUpgradeDeferred) {
 					reason := fmt.Sprintf("daemon unavailable: %v", err)
 					return failed(reason, reason, !batch.Enabled)
+				}
+			} else if pending {
+				if err := schedulePostCommitBatch(ctx, root, batch); err == nil {
+					return nil
+				} else {
+					// Enqueue the range now if the daemon rejects the timer.
+					hookLog(root, "fail", fmt.Sprintf("schedule quiet flush: %v", err))
 				}
 			}
 
@@ -524,9 +521,6 @@ func truncateBytes(b []byte, max int) string {
 }
 
 func schedulePostCommitBatch(ctx context.Context, root string, batch postCommitBatchDecision) error {
-	if err := ensureDaemonWith(true); err != nil {
-		return err
-	}
 	body, err := json.Marshal(daemon.PostCommitScheduleRequest{RepoPath: root, Branch: batch.Branch, Head: batch.Head})
 	if err != nil {
 		return fmt.Errorf("encode schedule request: %w", err)

@@ -364,18 +364,9 @@ func registerRepo(repoPath string) (daemon.RegisterRepoResponse, error) {
 // restarting (useful for development with go run).
 func ensureDaemon() error { return ensureDaemonWith(false) }
 
-func ensureDaemonForHook() error { return ignoreUpgradeDeferred(ensureDaemonWith(true)) }
-
 // errUpgradeDeferred reports that a hook left an old daemon running because
 // it was busy with reviews. The daemon still serves requests.
 var errUpgradeDeferred = errors.New("daemon upgrade deferred")
-
-func ignoreUpgradeDeferred(err error) error {
-	if errors.Is(err, errUpgradeDeferred) {
-		return nil
-	}
-	return err
-}
 
 func clientConfigHint() string {
 	return "fix " + config.GlobalConfigPath() + ", or the auth key, TLS file, or environment variable named in the error, and try again"

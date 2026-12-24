@@ -89,7 +89,7 @@ func TestEnsureDaemonSilentRuntime(t *testing.T) {
 			require.NoError(t, daemon.WriteRuntime(daemon.DaemonEndpoint{Network: "tcp", Address: "127.0.0.1:1"}, nil, version.Version, nil))
 			starts := 0
 			startDaemonForEnsure = func() error { starts++; return nil }
-			err := ensureDaemonForHook()
+			err := ensureDaemonWith(true)
 			require.ErrorContains(t, err, "running but not answering")
 			require.ErrorContains(t, err, tc.want)
 			if tc.managed || tc.lookupErr != nil {
@@ -161,11 +161,11 @@ func TestEnsureDaemonHandlesVersionProbe(t *testing.T) {
 			if tc.statusTimeout {
 				synctest.Test(t, func(t *testing.T) {
 					start := time.Now()
-					err = ensureDaemonForHook()
+					err = ensureDaemonWith(true)
 					assert.Equal(t, 2*time.Second, time.Since(start))
 				})
 			} else if tc.hook {
-				err = ensureDaemonForHook()
+				err = ensureDaemonWith(true)
 			} else {
 				err = ensureDaemon()
 			}
@@ -185,7 +185,11 @@ func TestEnsureDaemonHandlesVersionProbe(t *testing.T) {
 				require.True(t, daemon.IsDaemonAccessError(err))
 				assert.Zero(t, starts)
 			} else {
-				require.NoError(t, err)
+				if tc.hook && (tc.statusTimeout || tc.running > 0) {
+					require.ErrorIs(t, err, errUpgradeDeferred)
+				} else {
+					require.NoError(t, err)
+				}
 				assert.Equal(t, tc.wantStarts, starts)
 				if tc.hook {
 					assert.Equal(t, 1, reads)

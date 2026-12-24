@@ -111,7 +111,7 @@ func TestEnsureDaemonForHookManagedDoesNotWait(t *testing.T) {
 	starts, units := managedNoRuntime(t, "co.example.roborev")
 	managedDaemonWait = 5 * time.Second // the hook path must not use it
 	polls := countDiscoveryPolls(t)
-	require.ErrorIs(t, ensureDaemonForHook(), errManagedDaemonDown)
+	require.ErrorIs(t, ensureDaemonWith(true), errManagedDaemonDown)
 	assert.Equal(t, 2, *polls, "discovery plus one check; waiting would poll again")
 	assert.Zero(t, *starts)
 	assert.Empty(t, *units, "a commit hook must not run the service manager")

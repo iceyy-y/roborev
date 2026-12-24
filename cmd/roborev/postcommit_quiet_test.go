@@ -105,6 +105,27 @@ func TestPostCommitQuietPeriodCountAndPushFlush(t *testing.T) {
 	}
 }
 
+func TestPostCommitQuietPeriodDiscoversDaemonOnce(t *testing.T) {
+	isolateDaemonSelection(t)
+	repo, mux := setupTestEnvironment(t)
+	requests := mockEnqueue(t, mux)
+	serverAddr, parsedServerEndpoint = "", nil
+	discoveries := 0
+	getAnyRunningDaemon = func() (*daemon.RuntimeInfo, error) {
+		discoveries++
+		return nil, context.DeadlineExceeded
+	}
+	writeRoborevConfig(t, repo, `post_commit_quiet_period = "5m"`)
+	repo.CommitFile("base.txt", "base", "base")
+	repo.CommitFile("one.txt", "one", "one")
+
+	_, stderr, err := executePostCommitCmd("--repo", repo.Dir)
+	require.NoError(t, err)
+	assert.Equal(t, 1, discoveries)
+	assert.Contains(t, stderr, "daemon unavailable")
+	assert.Empty(t, requests)
+}
+
 func TestPostCommitQuietPeriodScheduleFailureEnqueuesRange(t *testing.T) {
 	for _, deferred := range []bool{false, true} {
 		name := "schedule unavailable"
