@@ -86,7 +86,7 @@ func readTable() (map[int]Proc, map[int]struct{}, error) {
 		switch {
 		case err == nil:
 			table[int(pid)] = p
-		case !errors.Is(err, syscall.ESRCH):
+		case errors.Is(err, syscall.EPERM):
 			unreadable[int(pid)] = struct{}{}
 		}
 	}

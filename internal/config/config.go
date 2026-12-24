@@ -610,17 +610,15 @@ func validateAgentReferences(cfg any) error {
 }
 
 func checkAgentReferences(cfg any, reasoningOnly bool) error {
-	var errs []error
-	_ = walkAgentReferences(reflect.ValueOf(cfg), "", func(path, name string, reasoning bool) error {
+	return walkAgentReferences(reflect.ValueOf(cfg), "", func(path, name string, reasoning bool) error {
 		if reasoning != reasoningOnly {
 			return nil
 		}
 		if err := agentname.ValidateReference(name); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", path, err))
+			return fmt.Errorf("%s: %w", path, err)
 		}
 		return nil
 	})
-	return errors.Join(errs...)
 }
 
 // walkAgentReferences calls visit for every agent name a config struct sets:

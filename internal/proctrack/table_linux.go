@@ -8,7 +8,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 var pageSize = uint64(os.Getpagesize())
@@ -31,7 +30,7 @@ func readTable() (map[int]Proc, map[int]struct{}, error) {
 		switch {
 		case err == nil:
 			table[pid] = p
-		case !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ESRCH):
+		case errors.Is(err, fs.ErrPermission):
 			unreadable[pid] = struct{}{}
 		}
 	}
