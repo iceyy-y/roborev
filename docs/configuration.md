@@ -1026,9 +1026,9 @@ members = ["bug", "security"]
 synthesis_agent = "codex"
 ```
 
-`default_panel` applies to manual daemon reviews when `--panel` is not set.
-`hook_review_panel` applies to automatic post-commit reviews. CI reviews can
-select a named panel with `[ci] panel = "branch_final"`. Use
+`default_panel` applies to manual daemon reviews when neither `--panel` nor
+`--type` is set. `hook_review_panel` applies to automatic post-commit reviews.
+CI reviews can select a named panel with `[ci] panel = "branch_final"`. Use
 `allow_failure = true` for flaky or best-effort subagents whose failure should
 not fail an otherwise successful panel. Use `non_voting = true` to trial a new
 agent or model: the member runs and stores its review, but it is excluded from
