@@ -592,6 +592,19 @@ func (r *RuntimeInfo) hasStaleProcess() bool {
 	return r.PID > 0 && (!kitdaemon.RuntimeProcessAlive(rec) || kitdaemon.CompareRuntimeProcessIdentity(rec) == kitdaemon.ProcessIdentityMismatch)
 }
 
+// Trust the process that wrote the record even if the executable was
+// renamed. Fall back to the command line only without a usable identity.
+func (r *RuntimeInfo) identifyDaemon() processIdentity {
+	switch kitdaemon.CompareRuntimeProcessIdentity(r.processRecord()) {
+	case kitdaemon.ProcessIdentityMatch:
+		return processIsRoborev
+	case kitdaemon.ProcessIdentityMismatch:
+		return processNotRoborev
+	default:
+		return identifyProcess(r.PID)
+	}
+}
+
 func probeRuntimeAlive(info *RuntimeInfo) (bool, error) {
 	if info.hasStaleProcess() {
 		return false, nil
@@ -719,7 +732,7 @@ func stopDaemonProcess(info *RuntimeInfo, interrupt bool, startupAuth *config.Cl
 			removeRuntimeFile()
 			return nil
 		}
-		identity = identifyProcess(info.PID)
+		identity = info.identifyDaemon()
 		if identity == processNotRoborev {
 			removeRuntimeFile()
 			return nil
@@ -888,7 +901,7 @@ func CleanupZombieDaemons(target DaemonEndpoint) int {
 		if IsDaemonAccessError(probeErr) {
 			continue
 		}
-		if info.PID > 0 && identifyProcess(info.PID) == processNotRoborev {
+		if info.PID > 0 && info.identifyDaemon() == processNotRoborev {
 			if ep.IsUnix() && ep.Address != target.Address {
 				os.Remove(ep.Address)
 			}

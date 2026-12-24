@@ -917,6 +917,29 @@ func TestKillDaemonDoesNotRemoveReusedUnixSocket(t *testing.T) {
 	assert.FileExists(t, socketPath)
 }
 
+func TestRenamedDaemonRetainsRuntimeAndReceivesShutdown(t *testing.T) {
+	testenv.SetDataDir(t)
+	addr, mux := startMockDaemon(t)
+	require.NoError(t, WriteRuntime(DaemonEndpoint{Network: "tcp", Address: addr}, nil, "test", nil))
+	info, err := ReadRuntimeForPID(os.Getpid())
+	require.NoError(t, err)
+	if kitdaemon.CompareRuntimeProcessIdentity(info.processRecord()) != kitdaemon.ProcessIdentityMatch {
+		t.Skip("process identity unavailable")
+	}
+	mockIdentifyProcess(t, func(int) processIdentity { return processNotRoborev })
+
+	// Nothing answers ping yet. Cleanup must preserve the live daemon.
+	require.Zero(t, CleanupZombieDaemons(DaemonEndpoint{}))
+	require.FileExists(t, info.SourcePath)
+
+	// Reject shutdown so the test process need not exit.
+	mux.HandleFunc("/api/shutdown", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	require.ErrorIs(t, KillDaemon(info), ErrDaemonAccessDenied)
+	assert.FileExists(t, info.SourcePath)
+}
+
 func TestKillDaemonSendsNoRequestToNonRoborevPID(t *testing.T) {
 	testenv.SetDataDir(t)
 	writeAuthClientConfig(t, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
