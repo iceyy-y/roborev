@@ -574,7 +574,7 @@ func TestServerContinuesWhenAuxiliaryListenerFails(t *testing.T) {
 	setShortRuntimeDir(t)
 
 	origListen := listenAuxiliaryEndpointForServer
-	listenAuxiliaryEndpointForServer = func(DaemonEndpoint) (net.Listener, *DaemonEndpoint, error) {
+	listenAuxiliaryEndpointForServer = func(context.Context, DaemonEndpoint) (net.Listener, *DaemonEndpoint, error) {
 		return nil, nil, errors.New("synthetic auxiliary bind failure")
 	}
 	t.Cleanup(func() { listenAuxiliaryEndpointForServer = origListen })
@@ -616,7 +616,7 @@ func TestServerSocketActivationSkipsAuxiliaryListener(t *testing.T) {
 
 	origListen := listenAuxiliaryEndpointForServer
 	auxiliaryCalls := 0
-	listenAuxiliaryEndpointForServer = func(DaemonEndpoint) (net.Listener, *DaemonEndpoint, error) {
+	listenAuxiliaryEndpointForServer = func(context.Context, DaemonEndpoint) (net.Listener, *DaemonEndpoint, error) {
 		auxiliaryCalls++
 		return nil, nil, nil
 	}
