@@ -592,28 +592,20 @@ func (r *RuntimeInfo) hasStaleProcess() bool {
 	return r.PID > 0 && (!kitdaemon.RuntimeProcessAlive(rec) || kitdaemon.CompareRuntimeProcessIdentity(rec) == kitdaemon.ProcessIdentityMismatch)
 }
 
-// MatchesProcessIdentity reports whether the current process wrote this
-// record and whether the recorded identity is sufficient to decide.
-func (r *RuntimeInfo) MatchesProcessIdentity() (matches, known bool) {
-	switch kitdaemon.CompareRuntimeProcessIdentity(r.processRecord()) {
-	case kitdaemon.ProcessIdentityMatch:
-		return true, true
-	case kitdaemon.ProcessIdentityMismatch:
-		return false, true
-	default:
-		return false, false
-	}
+// ProcessIdentityStatus compares the recorded identity with the process at r.PID.
+func (r *RuntimeInfo) ProcessIdentityStatus() kitdaemon.ProcessIdentityStatus {
+	return kitdaemon.CompareRuntimeProcessIdentity(r.processRecord())
 }
 
 func (r *RuntimeInfo) identifyDaemon() processIdentity {
-	matches, known := r.MatchesProcessIdentity()
-	if !known {
+	switch r.ProcessIdentityStatus() {
+	case kitdaemon.ProcessIdentityMatch:
+		return processIsRoborev
+	case kitdaemon.ProcessIdentityMismatch:
+		return processNotRoborev
+	default:
 		return identifyProcess(r.PID)
 	}
-	if matches {
-		return processIsRoborev
-	}
-	return processNotRoborev
 }
 
 func probeRuntimeAlive(info *RuntimeInfo) (bool, error) {

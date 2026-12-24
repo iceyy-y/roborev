@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	kitdaemon "go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/pathresolve"
 
 	"go.kenn.io/roborev/internal/daemon"
@@ -37,10 +38,15 @@ var (
 )
 
 func runtimeAliveForUpdate(info *daemon.RuntimeInfo) bool {
-	if matches, known := info.MatchesProcessIdentity(); known {
-		return matches && daemon.ProcessExists(info.PID)
+	switch info.ProcessIdentityStatus() {
+	case kitdaemon.ProcessIdentityMatch:
+		// An exited process can retain its identity until reaped.
+		return daemon.ProcessExists(info.PID)
+	case kitdaemon.ProcessIdentityMismatch:
+		return false
+	default:
+		return isPIDAliveForUpdate(info.PID)
 	}
-	return isPIDAliveForUpdate(info.PID)
 }
 
 // runtimeHasPID returns true when a runtime file for pid exists.
