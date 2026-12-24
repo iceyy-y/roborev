@@ -12,6 +12,12 @@ import (
 // Remote access is a separate read surface. Refuse foreground agent flows and
 // lifecycle commands before they can interpret remote paths as local work.
 func validateRemoteCommandFor(cmd *cobra.Command) error {
+	if cmd.Flags().Changed("server") {
+		switch stableCommandPath(cmd) {
+		case "roborev daemon stop", "roborev daemon restart":
+			return errors.New("daemon stop and restart control only the local daemon; omit --server, or run the command on the machine where the other daemon runs")
+		}
+	}
 	if parent := cmd.Parent(); parent != nil && parent.Name() == "completion" && parent.Parent() == cmd.Root() {
 		return validateRemoteCommand("completion")
 	}

@@ -2058,6 +2058,10 @@ release rejects the flag, so restart it once without it. If Ctrl-C stops a
 waiting restart, rerun it with `--running=interrupt` while the daemon is still
 draining.
 
+`daemon stop` and `daemon restart` control only the local daemon, so they reject
+`--server`. To stop or restart a daemon on another machine, run the command
+there without the flag.
+
 `roborev daemon start`, `roborev daemon restart`, and `roborev daemon status`
 print the canonical browser URL. If the running daemon has no browser listener,
 they explain why when the daemon published a reason —

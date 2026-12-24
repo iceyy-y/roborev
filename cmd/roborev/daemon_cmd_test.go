@@ -19,6 +19,26 @@ import (
 	"go.kenn.io/roborev/internal/daemon"
 )
 
+func TestDaemonStopAndRestartRejectServer(t *testing.T) {
+	isolateDaemonSelection(t)
+	old := listAllRuntimes
+	t.Cleanup(func() { listAllRuntimes = old })
+	listAllRuntimes = func() ([]*daemon.RuntimeInfo, error) {
+		return nil, errors.New("unexpected local daemon lookup")
+	}
+	for _, server := range []string{"--server=127.0.0.1:1", "--server="} {
+		for _, command := range []string{"stop", "restart"} {
+			t.Run(server+" "+command, func(t *testing.T) {
+				root := newRootCmd()
+				root.SetArgs([]string{server, "daemon", command})
+				err := root.Execute()
+				requireExitCode(t, err, 2)
+				assert.ErrorContains(t, err, "omit --server")
+			})
+		}
+	}
+}
+
 func TestStopDaemonWithRetryRepeatsPreparationFailures(t *testing.T) {
 	attempts := 0
 	stop := func() error {
