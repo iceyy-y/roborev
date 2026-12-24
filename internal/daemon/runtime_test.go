@@ -423,9 +423,8 @@ func TestCleanupZombieDaemonsPreservesTargetSocket(t *testing.T) {
 		}
 	}()
 
-	target := DaemonEndpoint{Network: "unix", Address: socketPath}
-
-	// Write a stale runtime file that points at the target socket.
+	// Write a stale runtime file that points at the socket, which another
+	// daemon may have reused.
 	// Use the current PID so isProcessAlive returns true (the PID
 	// exists), but mock identifyProcess to say it's not roborev
 	// (simulating PID reuse).
@@ -447,11 +446,11 @@ func TestCleanupZombieDaemonsPreservesTargetSocket(t *testing.T) {
 		return processNotRoborev
 	})
 
-	cleaned := CleanupZombieDaemons(target)
+	cleaned := CleanupZombieDaemons()
 
 	assert.Equal(1, cleaned, "should count stale daemon as cleaned")
 	assert.NoFileExists(runtimePath, "runtime file should be removed")
-	assert.FileExists(socketPath, "target socket must be preserved")
+	assert.FileExists(socketPath, "the socket may belong to another daemon")
 }
 
 func TestCleanupZombieDaemonsPreservesIdentifiedLiveLegacyDaemon(t *testing.T) {
@@ -471,7 +470,7 @@ func TestCleanupZombieDaemonsPreservesIdentifiedLiveLegacyDaemon(t *testing.T) {
 		return processIsRoborev
 	})
 
-	cleaned := CleanupZombieDaemons(DaemonEndpoint{})
+	cleaned := CleanupZombieDaemons()
 
 	assert.Zero(t, cleaned)
 	assert.FileExists(t, legacyPath)
@@ -626,7 +625,7 @@ func TestCleanupZombieDaemonsPreservesAccessDeniedRuntime(t *testing.T) {
 	}
 	t.Cleanup(func() { probeRuntimeEndpoint = origProbe })
 
-	cleaned := CleanupZombieDaemons(primary)
+	cleaned := CleanupZombieDaemons()
 
 	assert.Zero(t, cleaned)
 	assert.FileExists(t, runtimePath)

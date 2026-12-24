@@ -855,8 +855,10 @@ func waitForGracefulDaemonExit(
 }
 
 // CleanupZombieDaemons finds and kills all unresponsive daemons.
-// Returns the number of zombies cleaned up.
-func CleanupZombieDaemons(target DaemonEndpoint) int {
+// Returns the number of zombies cleaned up. It leaves their Unix socket paths
+// alone: another process may have reused one, and listening on a path removes
+// a stale socket there.
+func CleanupZombieDaemons() int {
 	runtimes, err := ListJudgedRuntimes()
 	if err != nil {
 		return 0
@@ -864,14 +866,8 @@ func CleanupZombieDaemons(target DaemonEndpoint) int {
 
 	cleaned := 0
 	for _, info := range runtimes {
-		ep := info.Endpoint()
-
 		// Check the recorded process before any endpoint receives credentials.
 		if info.hasStaleProcess() {
-			if ep.IsUnix() && ep.Address != target.Address && !kitdaemon.ProcessAlive(info.PID) {
-				// Clean up non-matching sockets only when the PID is dead.
-				os.Remove(ep.Address)
-			}
 			if info.SourcePath != "" {
 				os.Remove(info.SourcePath)
 			} else {
@@ -889,9 +885,6 @@ func CleanupZombieDaemons(target DaemonEndpoint) int {
 			continue
 		}
 		if info.PID > 0 && identifyProcess(info.PID) == processNotRoborev {
-			if ep.IsUnix() && ep.Address != target.Address {
-				os.Remove(ep.Address)
-			}
 			if info.SourcePath != "" {
 				os.Remove(info.SourcePath)
 			} else {
