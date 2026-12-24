@@ -433,7 +433,7 @@ func experimentReviewCheck(repoPath string, global *config.Config) config.Experi
 		if err := agent.ValidateStructuredReviewConfig(effective, global, raw); err != nil {
 			return err
 		}
-		return prompt.CheckCustomReviewTypes(repoPath, effective, global, io.Discard)
+		return errors.Join(config.CheckReasoningAgents(effective), prompt.CheckCustomReviewTypes(repoPath, effective, global, io.Discard))
 	}
 }
 

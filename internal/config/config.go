@@ -606,25 +606,27 @@ func validateACPAgentConfigs(configs ACPAgentConfigs) error {
 }
 
 func validateAgentReferences(cfg any) error {
-	return walkAgentReferences(reflect.ValueOf(cfg), "", func(path, name string) error {
+	return checkAgentReferences(cfg, false)
+}
+
+func checkAgentReferences(cfg any, reasoningOnly bool) error {
+	var errs []error
+	_ = walkAgentReferences(reflect.ValueOf(cfg), "", func(path, name string, reasoning bool) error {
+		if reasoning != reasoningOnly {
+			return nil
+		}
 		if err := agentname.ValidateReference(name); err != nil {
-			return fmt.Errorf("%s: %w", path, err)
+			errs = append(errs, fmt.Errorf("%s: %w", path, err))
 		}
 		return nil
 	})
-}
-
-func isAgentKey(tag string) bool {
-	if tag == "agent" || strings.HasSuffix(tag, "_agent") {
-		return true
-	}
-	return strings.Contains(tag, "_agent_")
+	return errors.Join(errs...)
 }
 
 // walkAgentReferences calls visit for every agent name a config struct sets:
 // agent settings (including reasoning overrides), "agents" slices, and the keys of
 // "reviews" maps. The path is the dotted TOML key that holds the name.
-func walkAgentReferences(value reflect.Value, path string, visit func(path, name string) error) error {
+func walkAgentReferences(value reflect.Value, path string, visit func(path, name string, reasoning bool) error) error {
 	if !value.IsValid() {
 		return nil
 	}
@@ -651,15 +653,16 @@ func walkAgentReferences(value reflect.Value, path string, visit func(path, name
 		}
 		field := value.Field(i)
 
-		if field.Kind() == reflect.String && isAgentKey(tag) {
-			if err := visit(fieldPath, field.String()); err != nil {
+		reasoning := strings.Contains(tag, "_agent_")
+		if field.Kind() == reflect.String && (tag == "agent" || strings.HasSuffix(tag, "_agent") || reasoning) {
+			if err := visit(fieldPath, field.String(), reasoning); err != nil {
 				return err
 			}
 			continue
 		}
 		if field.Kind() == reflect.Slice && tag == "agents" {
 			for j := range field.Len() {
-				if err := visit(fmt.Sprintf("%s[%d]", fieldPath, j), field.Index(j).String()); err != nil {
+				if err := visit(fmt.Sprintf("%s[%d]", fieldPath, j), field.Index(j).String(), false); err != nil {
 					return err
 				}
 			}
@@ -673,7 +676,7 @@ func walkAgentReferences(value reflect.Value, path string, visit func(path, name
 			for _, key := range keys {
 				entryPath := fmt.Sprintf("%s.%v", fieldPath, key.Interface())
 				if tag == "reviews" {
-					if err := visit(entryPath, fmt.Sprint(key.Interface())); err != nil {
+					if err := visit(entryPath, fmt.Sprint(key.Interface()), false); err != nil {
 						return err
 					}
 				}
