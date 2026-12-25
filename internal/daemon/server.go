@@ -2922,6 +2922,37 @@ func (s *Server) missingCheckout(repoID int64) (bool, error) {
 	return false, err
 }
 
+func validateRerunCommit(ctx context.Context, repoPath, gitRef string) error {
+	// Non-git paths are handled by the checkout check and existing rerun
+	// validation; only guard commits in repositories we can inspect.
+	if _, err := gitText(ctx, repoPath, "rev-parse", "--git-dir"); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return nil
+	}
+	check := func(ref string) error {
+		if _, err := gitText(ctx, repoPath, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("cannot rerun: reviewed commit %s is missing from the repository", ref)
+		}
+		return nil
+	}
+	if git.IsRange(gitRef) {
+		start, end, ok := git.ParseRange(gitRef)
+		if !ok || start == "" || end == "" {
+			return fmt.Errorf("cannot rerun: invalid review range %s", gitRef)
+		}
+		if err := check(start); err != nil {
+			return err
+		}
+		return check(end)
+	}
+	return check(gitRef)
+}
+
 func (s *Server) humaRerunJob(
 	ctx context.Context, input *RerunJobInput,
 ) (*RerunJobOutput, error) {
@@ -2980,7 +3011,6 @@ func (s *Server) humaRerunJob(
 	if missing {
 		return nil, huma.Error400BadRequest(noLocalCheckout)
 	}
-
 	// Rerunning a panel synthesis parent spawns a brand-new panel run (fresh
 	// members + a re-blocked synthesis) rather than re-queueing the parent in
 	// place, so the new run gets fresh member reviews to synthesize.
@@ -3014,6 +3044,12 @@ func (s *Server) humaRerunJob(
 	)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
+	}
+	if job.IsReviewJob() && !job.UsesStoredPrompt() && !job.IsDirtyJob() &&
+		job.GitRef != "" && job.GitRef != "dirty" {
+		if err := validateRerunCommit(ctx, job.RepoPath, job.GitRef); err != nil {
+			return nil, huma.Error400BadRequest(err.Error())
+		}
 	}
 	if job.Source == storage.JobSourceScheduled && job.AnalysisType != "" {
 		// Keep the scheduler from overwriting the watch added by the rerun.

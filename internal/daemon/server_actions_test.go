@@ -364,6 +364,126 @@ func TestRerunWithoutLocalCheckoutPreservesReview(t *testing.T) {
 	}
 }
 
+func removeLooseGitObject(t *testing.T, repoPath, sha string) {
+	t.Helper()
+	require.Len(t, sha, 40)
+	objectPath := filepath.Join(repoPath, ".git", "objects", sha[:2], sha[2:])
+	require.FileExists(t, objectPath)
+	require.NoError(t, os.Remove(objectPath))
+}
+
+func TestRerunMissingCommitPreservesReview(t *testing.T) {
+	t.Parallel()
+	server, db, _ := newTestServer(t)
+	repo := testutil.NewGitRepo(t)
+	sha := repo.CommitFile("file.txt", "reviewed\n", "reviewed commit")
+	dbRepo, err := db.GetOrCreateRepo(repo.Path())
+	require.NoError(t, err)
+	job := testutil.CreateCompletedReview(t, db, dbRepo.ID, sha, "test", "FAIL: preserved finding")
+	before, err := db.GetReviewByJobID(job.ID)
+	require.NoError(t, err)
+	beforeCounts := storage.FindingCountsFromStructured(before.StructuredOutput)
+	require.NotNil(t, beforeCounts)
+	require.Equal(t, 1, beforeCounts.Critical+beforeCounts.High+beforeCounts.Medium+beforeCounts.Low)
+
+	removeLooseGitObject(t, repo.Path(), sha)
+
+	w := serve(server, testutil.MakeJSONRequest(t, http.MethodPost, "/api/job/rerun", RerunJobRequest{JobID: job.ID}))
+	assertHandlerStatus(t, w, http.StatusBadRequest)
+	assert.Contains(t, w.Body.String(), "cannot rerun: reviewed commit "+sha+" is missing from the repository")
+
+	updated, err := db.GetJobByID(job.ID)
+	require.NoError(t, err)
+	assert.Equal(t, storage.JobStatusDone, updated.Status)
+	assert.Empty(t, updated.Error)
+	after, err := db.GetReviewByJobID(job.ID)
+	require.NoError(t, err)
+	assert.Equal(t, before.ID, after.ID)
+	assert.Equal(t, before.Output, after.Output)
+	assert.Equal(t, before.StructuredOutput, after.StructuredOutput)
+	afterCounts := storage.FindingCountsFromStructured(after.StructuredOutput)
+	require.NotNil(t, afterCounts)
+	assert.Equal(t, *beforeCounts, *afterCounts)
+}
+
+func TestRerunMissingRangeEndpointPreservesReview(t *testing.T) {
+	t.Parallel()
+	server, db, _ := newTestServer(t)
+	repo := testutil.NewGitRepo(t)
+	base := repo.CommitFile("file.txt", "base\n", "base commit")
+	head := repo.CommitFile("file.txt", "head\n", "head commit")
+	dbRepo, err := db.GetOrCreateRepo(repo.Path())
+	require.NoError(t, err)
+	job, err := db.EnqueueJob(storage.EnqueueOpts{
+		RepoID: dbRepo.ID, GitRef: base + ".." + head, Agent: "test",
+		JobType: storage.JobTypeRange,
+	})
+	require.NoError(t, err)
+	claimed, err := db.ClaimJob("worker-range")
+	require.NoError(t, err)
+	require.Equal(t, job.ID, claimed.ID)
+	require.NoError(t, testutil.CompleteReviewFixture(db, job.ID, "test", "prompt", "FAIL: preserved range finding"))
+	before, err := db.GetReviewByJobID(job.ID)
+	require.NoError(t, err)
+
+	removeLooseGitObject(t, repo.Path(), base)
+
+	w := serve(server, testutil.MakeJSONRequest(t, http.MethodPost, "/api/job/rerun", RerunJobRequest{JobID: job.ID}))
+	assertHandlerStatus(t, w, http.StatusBadRequest)
+	assert.Contains(t, w.Body.String(), "cannot rerun: reviewed commit "+base+" is missing from the repository")
+
+	updated, err := db.GetJobByID(job.ID)
+	require.NoError(t, err)
+	assert.Equal(t, storage.JobStatusDone, updated.Status)
+	after, err := db.GetReviewByJobID(job.ID)
+	require.NoError(t, err)
+	assert.Equal(t, before.ID, after.ID)
+	assert.Equal(t, before.Output, after.Output)
+	assert.Equal(t, before.StructuredOutput, after.StructuredOutput)
+}
+
+func TestRerunExistingCommitAndRangeStillWork(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		jobType string
+		rangeOf func(base, head string) string
+	}{
+		{"commit", storage.JobTypeReview, nil},
+		{"range", storage.JobTypeRange, func(base, head string) string { return base + ".." + head }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, db, _ := newTestServer(t)
+			repo := testutil.NewGitRepo(t)
+			base := repo.CommitFile("file.txt", "base\n", "base commit")
+			head := repo.CommitFile("file.txt", "head\n", "head commit")
+			ref := head
+			if tc.rangeOf != nil {
+				ref = tc.rangeOf(base, head)
+			}
+			dbRepo, err := db.GetOrCreateRepo(repo.Path())
+			require.NoError(t, err)
+			job, err := db.EnqueueJob(storage.EnqueueOpts{
+				RepoID: dbRepo.ID, GitRef: ref, Agent: "test", JobType: tc.jobType,
+			})
+			require.NoError(t, err)
+			claimed, err := db.ClaimJob("worker-valid-rerun")
+			require.NoError(t, err)
+			require.Equal(t, job.ID, claimed.ID)
+			require.NoError(t, testutil.CompleteReviewFixture(db, job.ID, "test", "prompt", "No issues found."))
+
+			w := serve(server, testutil.MakeJSONRequest(t, http.MethodPost, "/api/job/rerun", RerunJobRequest{JobID: job.ID}))
+			assertHandlerStatus(t, w, http.StatusOK)
+
+			updated, err := db.GetJobByID(job.ID)
+			require.NoError(t, err)
+			assert.Equal(t, storage.JobStatusQueued, updated.Status)
+			_, err = db.GetReviewByJobID(job.ID)
+			require.Error(t, err)
+		})
+	}
+}
+
 func TestHandleRerunJob(t *testing.T) {
 	t.Parallel()
 	server, db, tmpDir := newTestServer(t)
