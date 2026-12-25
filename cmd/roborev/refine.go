@@ -1044,7 +1044,7 @@ func readRefineRepoState(ctx context.Context, repoPath string) (refineRepoState,
 
 func refineSignals() []os.Signal {
 	var signals []os.Signal
-	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGHUP} {
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
 		if !signal.Ignored(sig) {
 			signals = append(signals, sig)
 		}

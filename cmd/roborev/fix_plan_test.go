@@ -6,11 +6,16 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -485,4 +490,83 @@ func TestFixPlanCompletePromptTransport(t *testing.T) {
 		require.ErrorIs(t, err, os.ErrNotExist)
 	}
 	assert.Empty(t, repo.Run("status", "--porcelain"))
+}
+
+func TestFixInterruptedPlanningCleansWorktree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix interrupt delivery")
+	}
+	const child = "ROBOREV_TEST_FIX_PLAN_INTERRUPT"
+	phase := os.Getenv(child)
+	if phase == "" {
+		exe, err := os.Executable()
+		require.NoError(t, err)
+		for _, phase := range []string{"plan", "plan-only", "term"} {
+			t.Run(phase, func(t *testing.T) {
+				t.Parallel()
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				repo := newPlanTestRepo(t, map[string]string{"main.go": "package main\n"})
+				head := repo.HeadSHA()
+				cmd := exec.CommandContext(ctx, exe, "-test.run=^TestFixInterruptedPlanningCleansWorktree$")
+				cmd.Dir = repo.Dir
+				cmd.Env = append(os.Environ(), child+"="+phase, "FIX_PLAN_HEAD="+head,
+					"XDG_RUNTIME_DIR="+t.TempDir(), "TMPDIR="+t.TempDir())
+				var output strings.Builder
+				cmd.Stdout = &output
+				cmd.Stderr = &output
+				require.NoError(t, cmd.Start())
+				err := cmd.Wait()
+				out := output.String()
+				require.Equal(t, 130, cmd.ProcessState.ExitCode(), "%v: %s", err, out)
+				assert.Equal(t, 1, strings.Count(out, "agent started"))
+				assert.Equal(t, 1, strings.Count(repo.Run("worktree", "list", "--porcelain"), "worktree "))
+				assert.Equal(t, head, repo.HeadSHA())
+				assert.Empty(t, repo.Run("status", "--porcelain"))
+				assert.NotContains(t, out, "Planning error:")
+			})
+		}
+		return
+	}
+
+	// Enable signals even when the child inherits an ignored signal.
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(interrupt)
+
+	flag, sig := "--plan", os.Interrupt
+	switch phase {
+	case "plan-only":
+		flag = "--plan-only"
+	case "term":
+		flag, sig = "--plan-only", syscall.SIGTERM
+	}
+	t.Setenv("ROBOREV_DATA_DIR", t.TempDir())
+	head := os.Getenv("FIX_PLAN_HEAD")
+	const name = "interrupt-fix-plan-test"
+	_ = newMockDaemonBuilder(t).
+		WithJobs([]storage.ReviewJob{{ID: 7, GitRef: head, Status: storage.JobStatusDone, Agent: name}}).
+		WithReview(7, "High: missing cancellation check").
+		WithHandler("/api/comments", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, map[string]any{"responses": []storage.Response{}})
+		}).Build()
+	agent.RegisterForTest(t, &agent.FakeAgent{NameStr: name, ReviewFn: func(ctx context.Context, dir, _, _ string, _ io.Writer) (string, error) {
+		fmt.Fprintln(os.Stderr, "agent started")
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("unfinished"), 0o600))
+		self, err := os.FindProcess(os.Getpid())
+		require.NoError(t, err)
+		require.NoError(t, self.Signal(sig))
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(5 * time.Second):
+			return "", fmt.Errorf("interrupt did not cancel planning")
+		}
+	}})
+	cmd := fixCmd()
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	cmd.SetArgs([]string{"--agent", name, flag, "7"})
+	err := cmd.Execute()
+	t.Fatalf("fix returned after interrupt: %v", err)
 }

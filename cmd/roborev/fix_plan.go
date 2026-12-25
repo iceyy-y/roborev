@@ -34,6 +34,9 @@ func withAgentCallTimeout(ctx context.Context) (context.Context, context.CancelF
 // When opts.classify reports a quota or session limit, the error is an
 // *agentLimitError.
 func planFix(ctx context.Context, cmd *cobra.Command, repoPath string, tracker *fixSessionTracker, planningPrompt, implementationPrompt string, jobIDs []int64, opts fixOptions, cfg *config.Config) (string, error) {
+	// Hold signals until RunPlan has removed its planning worktree.
+	ctx, release := holdSignals(ctx)
+	defer release()
 	planned, err := planFixAtRevision(ctx, cmd, repoPath, "HEAD", tracker.base, planningPrompt, implementationPrompt, jobIDs, opts, cfg, func() agent.Agent { return tracker.failover(ctx, opts, cmd.ErrOrStderr()) })
 	if err != nil && opts.classify != nil {
 		cls := opts.classify(agent.CanonicalName(tracker.base.Name()), err.Error())
